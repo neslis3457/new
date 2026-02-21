@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>FIND IT – Object Finder for the Blind</title>
+
+<!-- TensorFlow.js + COCO-SSD: loads model from storage.googleapis.com (CORS OK) -->
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
+
+<style>
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+:root { --green:#00ff88; --blue:#88aaff; --red:#ff5555; --bg:#06060f; --card:#0d0d1c; }
+html,body { height:100%; background:var(--bg); color:#fff; font-family:'Courier New',monospace; display:flex; flex-direction:column; align-items:center; }
+
+#header { width:100%; max-width:480px; padding:18px 20px 8px; display:flex; justify-content:space-between; align-items:flex-end; }
+#header h1 { font-size:1.5rem; letter-spacing:.18em; }
+#header .sub { font-size:.6rem; color:rgba(255,255,255,.25); letter-spacing:.35em; text-transform:uppercase; margin-bottom:2px; }
+#badge { display:none; background:rgba(0,255,136,.1); border:1px solid rgba(0,255,136,.3); color:var(--green); padding:4px 14px; border-radius:20px; font-size:.68rem; letter-spacing:.12em; }
+
+#cam-wrap { position:relative; width:calc(100% - 32px); max-width:480px; height:310px; background:var(--card); border-radius:18px; overflow:hidden; border:1px solid rgba(255,255,255,.05); margin:0 16px; }
+#video { width:100%; height:100%; object-fit:cover; display:none; }
+#overlay { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+
+#idle { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px; padding:20px; }
+#idle-icon { font-size:3.2rem; }
+#idle-msg { font-size:.8rem; color:rgba(255,255,255,.3); letter-spacing:.12em; text-align:center; line-height:1.6; }
+#heard { font-size:.85rem; color:rgba(255,255,255,.55); font-style:italic; text-align:center; display:none; }
+
+#scanline { position:absolute; left:0; right:0; height:3px; background:linear-gradient(90deg,transparent,var(--green) 50%,transparent); display:none; animation:sweep 2.2s linear infinite; }
+@keyframes sweep { 0%{top:0%} 100%{top:100%} }
+.corner { position:absolute; width:20px; height:20px; border-color:rgba(0,255,136,.55); border-style:solid; display:none; }
+.tl{top:8px;left:8px;border-width:2px 0 0 2px}.tr{top:8px;right:8px;border-width:2px 2px 0 0}
+.bl{bottom:8px;left:8px;border-width:0 0 2px 2px}.br{bottom:8px;right:8px;border-width:0 2px 2px 0}
+
+#result-banner { display:none; position:absolute; inset-x:0; bottom:0; background:linear-gradient(to top,rgba(0,0,0,.92) 60%,transparent); padding:28px 16px 14px; font-size:.82rem; color:var(--green); line-height:1.55; }
+
+#status-wrap { width:calc(100% - 32px); max-width:480px; margin:10px 16px 0; background:rgba(255,255,255,.03); border:1px solid rgba(255,255,255,.05); border-radius:12px; padding:11px 15px; display:flex; align-items:flex-start; gap:10px; }
+#dot { width:7px; height:7px; border-radius:50%; background:rgba(255,255,255,.18); flex-shrink:0; margin-top:4px; transition:background .3s,box-shadow .3s; }
+#dot.g{background:var(--green);box-shadow:0 0 8px var(--green)}
+#dot.y{background:#ffaa00;box-shadow:0 0 8px #ffaa00;animation:blink 1s ease infinite}
+#dot.b{background:var(--blue);box-shadow:0 0 8px var(--blue)}
+#dot.r{background:var(--red)}
+@keyframes blink{0%,100%{opacity:1}50%{opacity:.3}}
+#status-txt { font-size:.72rem; color:rgba(255,255,255,.45); line-height:1.55; }
+
+#prog-wrap { width:calc(100% - 32px); max-width:480px; margin:6px 16px 0; display:none; }
+#prog-bg { height:3px; background:rgba(255,255,255,.07); border-radius:4px; overflow:hidden; }
+#prog-fill { height:100%; background:var(--green); width:0%; transition:width .25s; border-radius:4px; }
+#prog-lbl { font-size:.6rem; color:rgba(255,255,255,.25); margin-top:4px; letter-spacing:.1em; }
+
+#btn-area { width:calc(100% - 32px); max-width:480px; margin:12px 16px 0; padding-bottom:36px; display:flex; flex-direction:column; gap:10px; }
+.btn-p { width:100%; padding:22px; border-radius:16px; border:none; cursor:pointer; background:linear-gradient(135deg,#00ff88,#00cc66); color:#06060f; font-family:'Courier New',monospace; font-size:1.05rem; font-weight:700; letter-spacing:.18em; box-shadow:0 6px 36px rgba(0,255,136,.28); transition:transform .12s,opacity .2s; touch-action:manipulation; }
+.btn-p:active{transform:scale(.96)}.btn-p:disabled{opacity:.38;cursor:not-allowed;transform:none}
+.btn-s { padding:16px; border-radius:14px; cursor:pointer; background:rgba(255,255,255,.04); border:1px solid rgba(255,255,255,.1); color:rgba(255,255,255,.4); font-family:'Courier New',monospace; font-size:.8rem; letter-spacing:.18em; transition:transform .12s; touch-action:manipulation; }
+.btn-s:active{transform:scale(.97)}
+#row-found { display:none; gap:10px; }
+#row-found .btn-p { flex:1; font-size:.8rem; padding:18px 8px; }
+#row-found .btn-s { padding:18px 16px; }
+
+#listening-indicator { display:none; padding:18px; border-radius:16px; border:2px solid rgba(136,170,255,.4); background:rgba(136,170,255,.05); align-items:center; justify-content:center; gap:10px; }
+#listening-indicator span { color:var(--blue); letter-spacing:.2em; font-size:.82rem; }
+.dw { width:8px; height:8px; border-radius:50%; background:var(--blue); animation:wave .9s ease-in-out infinite; }
+.dw:nth-child(2){animation-delay:.15s}.dw:nth-child(3){animation-delay:.3s}
+@keyframes wave{0%,100%{transform:scaleY(1);opacity:.6}50%{transform:scaleY(1.9);opacity:1}}
+</style>
+</head>
+<body>
+
+<div id="header">
+  <div><div class="sub">For the visually impaired</div><h1>FIND IT</h1></div>
+  <div id="badge">—</div>
+</div>
+
+<div id="cam-wrap">
+  <video id="video" playsinline muted></video>
+  <canvas id="overlay"></canvas>
+  <div id="idle">
+    <div id="idle-icon">🔍</div>
+    <div id="idle-msg">Tap the button below and say what you are looking for</div>
+    <div id="heard"></div>
+  </div>
+  <div id="scanline"></div>
+  <div class="corner tl"></div><div class="corner tr"></div>
+  <div class="corner bl"></div><div class="corner br"></div>
+  <div id="result-banner"></div>
+</div>
+
+<div id="status-wrap"><div id="dot"></div><div id="status-txt">Loading AI model…</div></div>
+<div id="prog-wrap"><div id="prog-bg"><div id="prog-fill"></div></div><div id="prog-lbl"></div></div>
+
+<div id="btn-area">
+  <button class="btn-p" id="btn-speak" onclick="startListening()" disabled>🎙&nbsp;&nbsp;TAP &amp; SPEAK</button>
+  <div id="listening-indicator">
+    <div class="dw"></div><div class="dw"></div><div class="dw"></div>
+    <span>LISTENING…</span>
+  </div>
+  <button class="btn-s" id="btn-stop" style="display:none" onclick="resetApp()">✕&nbsp;&nbsp;STOP SCANNING</button>
+  <div id="row-found">
+    <button class="btn-p" onclick="resetApp()">🔍 NEW SEARCH</button>
+    <button class="btn-s" onclick="repeatResult()">🔊 REPEAT</button>
+  </div>
+  <button class="btn-s" id="btn-again" style="display:none" onclick="resetApp()">↩&nbsp;&nbsp;TRY AGAIN</button>
+</div>
+
+<script>
+const SYNONYMS = {
+  'phone':'cell phone','mobile':'cell phone','smartphone':'cell phone','iphone':'cell phone','android':'cell phone',
+  'water bottle':'bottle','plastic bottle':'bottle','water':'bottle',
+  'mug':'cup','glass':'cup','tumbler':'cup',
+  'sofa':'couch','settee':'couch',
+  'table':'dining table','desk':'dining table',
+  'plant':'potted plant','flower':'potted plant',
+  'computer':'laptop','notebook':'laptop','macbook':'laptop',
+  'television':'tv','telly':'tv','screen':'tv',
+  'fridge':'refrigerator','freezer':'refrigerator',
+  'controller':'remote','tv remote':'remote','clicker':'remote',
+  'bag':'backpack','purse':'handbag',
+  'teddy':'teddy bear','stuffed animal':'teddy bear',
+  'bike':'bicycle','motorbike':'motorcycle','airplane':'airplane','plane':'airplane',
+}
+
+const ALL_LABELS = [
+  'person','bicycle','car','motorcycle','airplane','bus','train','truck','boat',
+  'traffic light','fire hydrant','stop sign','parking meter','bench','bird','cat',
+  'dog','horse','sheep','cow','elephant','bear','zebra','giraffe','backpack',
+  'umbrella','handbag','tie','suitcase','frisbee','skis','snowboard','sports ball',
+  'kite','baseball bat','baseball glove','skateboard','surfboard','tennis racket',
+  'bottle','wine glass','cup','fork','knife','spoon','bowl','banana','apple',
+  'sandwich','orange','broccoli','carrot','hot dog','pizza','donut','cake','chair',
+  'couch','potted plant','bed','dining table','toilet','tv','laptop','mouse',
+  'remote','keyboard','cell phone','microwave','oven','toaster','sink',
+  'refrigerator','book','clock','vase','scissors','teddy bear','hair drier','toothbrush'
+]
+
+let model = null, targetLabel = '', lastResult = '', isScanning = false
+let mediaStream = null, scanLoop = null, recognition = null
+
+const video   = document.getElementById('video')
+const overlay = document.getElementById('overlay')
+const oc      = overlay.getContext('2d')
+
+function speak(text, rate=1.05) {
+  if (!window.speechSynthesis) return
+  speechSynthesis.cancel()
+  const u = new SpeechSynthesisUtterance(text)
+  u.rate = rate; u.pitch = 1.05; u.volume = 1
+  speechSynthesis.speak(u)
+}
+
+function setStatus(msg, cls='') {
+  document.getElementById('status-txt').textContent = msg
+  document.getElementById('dot').className = cls
+}
+function showProg(pct, lbl) {
+  document.getElementById('prog-wrap').style.display = 'block'
+  document.getElementById('prog-fill').style.width = pct+'%'
+  document.getElementById('prog-lbl').textContent = lbl
+}
+function hideProg() { document.getElementById('prog-wrap').style.display = 'none' }
+function setBadge(t) {
+  const b=document.getElementById('badge')
+  b.style.display=t?'block':'none'
+  if(t) b.textContent=t.toUpperCase()
+}
+function showScanUI(on) {
+  document.getElementById('scanline').style.display = on?'block':'none'
+  document.querySelectorAll('.corner').forEach(el=>el.style.display=on?'block':'none')
+}
+function setUI(state) {
+  document.getElementById('btn-speak').style.display          = state==='idle'      ? 'block':'none'
+  document.getElementById('listening-indicator').style.display= state==='listening' ? 'flex' :'none'
+  document.getElementById('btn-stop').style.display           = state==='scanning'  ? 'block':'none'
+  document.getElementById('row-found').style.display          = state==='found'     ? 'flex' :'none'
+  document.getElementById('btn-again').style.display          = state==='notfound'  ? 'block':'none'
+  showScanUI(state==='scanning')
+}
+
+// ── Load model ──────────────────────────────────────────────────────────────
+async function loadModel() {
+  try {
+    showProg(15, 'Initializing TensorFlow.js…')
+    await tf.ready()
+    showProg(40, 'Downloading COCO-SSD model (~2 MB)…')
+    model = await cocoSsd.load({ base: 'lite_mobilenet_v2' })
+    showProg(100, 'Model ready ✓')
+    setTimeout(hideProg, 1200)
+    setStatus('Ready — tap the button and say what you are looking for', 'g')
+    document.getElementById('btn-speak').disabled = false
+    speak('Ready. Tap the big button and tell me what you are looking for.', 1.0)
+  } catch(e) {
+    console.error(e)
+    hideProg()
+    setStatus('Model failed to load — check internet and reload page', 'r')
+    speak('Model failed to load. Please check your internet connection and reload.')
+  }
+}
+
+// ── Resolve spoken word to COCO label ───────────────────────────────────────
+function resolveTarget(text) {
+  const lower = text.toLowerCase().trim()
+  // Synonyms (longest first)
+  for (const key of Object.keys(SYNONYMS).sort((a,b)=>b.length-a.length))
+    if (lower.includes(key)) return SYNONYMS[key]
+  // Direct COCO match
+  for (const lbl of ALL_LABELS)
+    if (lower.includes(lbl)) return lbl
+  // Grammar extraction
+  const pats = [
+    /(?:looking for|find|where(?:'s| is)|locate|search for|i need) (?:my |the |a |an )?(.+)/,
+    /(?:my |the |a |an )(.+)/,
+  ]
+  for (const p of pats) {
+    const m = lower.match(p)
+    if (m?.[1]) {
+      const noun = m[1].replace(/[?.!,].*$/,'').trim()
+      for (const lbl of ALL_LABELS)
+        if (lbl.includes(noun)||noun.includes(lbl)) return lbl
+      return noun
+    }
+  }
+  return lower
+}
+
+// ── Speech recognition ──────────────────────────────────────────────────────
+function startListening() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition
+  if (!SR) {
+    setStatus('Speech not supported — use Chrome or Edge', 'r')
+    speak('Speech recognition is not supported. Please use Chrome or Edge.')
+    return
+  }
+  setUI('listening')
+  setStatus('Listening…', 'b')
+  document.getElementById('idle-msg').textContent = 'Listening… say what you are looking for'
+  document.getElementById('heard').style.display = 'none'
+  speak('Listening. What are you looking for?', 1.0)
+
+  recognition = new SR()
+  recognition.continuous = false
+  recognition.interimResults = true
+  recognition.lang = 'en-US'
+  let finalText = ''
+
+  recognition.onresult = e => {
+    const t = Array.from(e.results).map(r=>r[0].transcript).join('')
+    document.getElementById('heard').style.display = 'block'
+    document.getElementById('heard').textContent = `"${t}"`
+    finalText = t
+  }
+  recognition.onend = () => {
+    if (!finalText) {
+      setStatus('Nothing heard — tap to try again', '')
+      speak('I did not hear anything. Tap and try again.')
+      setUI('idle')
+      document.getElementById('idle-msg').textContent = 'Tap the button and say what you are looking for'
+      return
+    }
+    targetLabel = resolveTarget(finalText)
+    setBadge(targetLabel)
+    speak(`Looking for ${targetLabel}. Opening camera now.`, 1.1)
+    setStatus(`Target: ${targetLabel.toUpperCase()} — opening camera…`, 'y')
+    startCamera()
+  }
+  recognition.onerror = err => {
+    console.warn('Speech error:', err.error)
+    setStatus('Could not hear — tap to try again', '')
+    speak('Could not hear. Tap and try again.')
+    setUI('idle')
+  }
+  recognition.start()
+}
+
+// ── Camera ──────────────────────────────────────────────────────────────────
+async function startCamera() {
+  try {
+    try {
+      mediaStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode:{ ideal:'environment' }, width:{ ideal:1280 }, height:{ ideal:720 } }
+      })
+    } catch {
+      mediaStream = await navigator.mediaDevices.getUserMedia({ video: true })
+    }
+
+    video.srcObject = mediaStream
+    video.style.display = 'block'
+    document.getElementById('idle').style.display = 'none'
+    await video.play()
+
+    setUI('scanning')
+    isScanning = true
+    setStatus(`Scanning for "${targetLabel}"… move camera slowly`, 'y')
+    speak(`Scanning for ${targetLabel}. Move your phone slowly around the room.`, 1.0)
+
+    await new Promise(r=>setTimeout(r, 800)) // camera warm-up
+
+    let frameCount = 0
+    const MAX = 30
+
+    async function doScan() {
+      if (!isScanning) return
+      frameCount++
+      setStatus(`Scanning for "${targetLabel}"… (${frameCount}/${MAX})`, 'y')
+      const found = await detectObject()
+      if (found) return
+      if (frameCount >= MAX) {
+        stopCamera()
+        setUI('notfound')
+        const msg = `Could not find ${targetLabel}. Try a different area or angle.`
+        lastResult = msg
+        setStatus(msg, 'r')
+        speak(msg)
+        document.getElementById('idle').style.display = 'flex'
+        document.getElementById('idle-icon').textContent = '❌'
+        document.getElementById('idle-msg').textContent = msg
+        return
+      }
+      scanLoop = setTimeout(doScan, 1500)
+    }
+    doScan()
+
+  } catch(e) {
+    console.error(e)
+    setStatus('Camera access denied — allow camera and try again', 'r')
+    speak('Camera access denied. Please allow camera permission and try again.')
+    setUI('idle')
+  }
+}
+
+function stopCamera() {
+  isScanning = false
+  clearTimeout(scanLoop)
+  if (mediaStream) { mediaStream.getTracks().forEach(t=>t.stop()); mediaStream = null }
+  video.style.display = 'none'
+  video.srcObject = null
+  showScanUI(false)
+  oc.clearRect(0, 0, overlay.width, overlay.height)
+}
+
+// ── Detection ────────────────────────────────────────────────────────────────
+async function detectObject() {
+  if (!model || video.readyState < 2 || !video.videoWidth) return false
+
+  overlay.width  = video.videoWidth
+  overlay.height = video.videoHeight
+  oc.clearRect(0, 0, overlay.width, overlay.height)
+
+  let predictions
+  try { predictions = await model.detect(video) }
+  catch(e) { console.error(e); return false }
+
+  // Draw all detections faintly
+  for (const p of predictions) {
+    const [x,y,w,h] = p.bbox
+    oc.strokeStyle = 'rgba(255,255,255,.13)'
+    oc.lineWidth = 1
+    oc.strokeRect(x,y,w,h)
+  }
+
+  // Find matches (fuzzy)
+  const tgt = targetLabel.toLowerCase()
+  const matches = predictions.filter(p => {
+    const cls = p.class.toLowerCase()
+    return cls===tgt || cls.includes(tgt) || tgt.includes(cls)
+  })
+
+  if (!matches.length) return false
+
+  const best = matches.reduce((a,b)=>a.score>b.score?a:b)
+  const [bx,by,bw,bh] = best.bbox
+
+  // Draw found box
+  oc.save()
+  oc.shadowBlur = 18; oc.shadowColor = '#00ff88'
+  oc.strokeStyle = '#00ff88'; oc.lineWidth = 3
+  oc.strokeRect(bx, by, bw, bh)
+  oc.fillStyle = 'rgba(0,255,136,.1)'
+  oc.fillRect(bx, by, bw, bh)
+
+  // Label
+  const lbl = `${best.class}  ${Math.round(best.score*100)}%`
+  oc.font = 'bold 14px Courier New'
+  oc.shadowBlur = 0
+  const tw = oc.measureText(lbl).width + 16
+  oc.fillStyle = '#00ff88'
+  oc.beginPath()
+  if (oc.roundRect) oc.roundRect(bx, by-28, tw, 26, 5)
+  else oc.rect(bx, by-28, tw, 26)
+  oc.fill()
+  oc.fillStyle = '#06060f'
+  oc.fillText(lbl, bx+8, by-10)
+  oc.restore()
+
+  // Position description
+  const cx = bx + bw/2, cy = by + bh/2
+  const vw = overlay.width, vh = overlay.height
+  const area = (bw*bh)/(vw*vh)
+  const hdir = cx<vw*.35 ? 'to your left' : cx>vw*.65 ? 'to your right' : 'straight ahead'
+  const vdir = cy<vh*.33 ? ', up high' : cy>vh*.67 ? ', down low' : ''
+  const dist = area>.25?'very close':area>.09?'nearby':area>.02?'a few steps away':'far away'
+  const msg = `Found it! ${best.class} is ${dist}, ${hdir}${vdir}.`
+  lastResult = msg
+
+  // Result banner
+  const rb = document.getElementById('result-banner')
+  rb.style.display = 'block'
+  rb.textContent = `✅ ${msg}`
+
+  stopCamera()
+  setUI('found')
+  setStatus(msg, 'g')
+  document.getElementById('idle').style.display = 'flex'
+  document.getElementById('idle-icon').textContent = '✅'
+  document.getElementById('idle-msg').textContent = msg
+  document.getElementById('heard').style.display = 'none'
+  speak(msg, 0.95)
+  return true
+}
+
+function repeatResult() { if(lastResult) speak(lastResult, 0.92) }
+
+function resetApp() {
+  isScanning = false
+  clearTimeout(scanLoop)
+  stopCamera()
+  try { if(recognition) recognition.abort() } catch {}
+  targetLabel = ''; lastResult = ''
+  setBadge(null)
+  document.getElementById('result-banner').style.display = 'none'
+  document.getElementById('idle').style.display = 'flex'
+  document.getElementById('idle-icon').textContent = '🔍'
+  document.getElementById('idle-msg').textContent  = 'Tap the button below and say what you are looking for'
+  document.getElementById('heard').style.display   = 'none'
+  setUI('idle')
+  setStatus('Ready — tap the button and say what you are looking for', 'g')
+  speak('Ready. Tap to search for a new object.', 1.0)
+}
+
+window.addEventListener('load', loadModel)
+</script>
+</body>
+</html>
